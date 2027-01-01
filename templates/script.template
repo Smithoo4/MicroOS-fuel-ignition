@@ -17,7 +17,7 @@ zypper --non-interactive install bash-completion nano git-core nftables age sops
 sed -i 's|^# *include /usr/share/nano/\*\.nanorc|include /usr/share/nano/*.nanorc|' /etc/nanorc
 
 # Cockpit Setup
-zypper --non-interactive install patterns-microos-cockpit cockpit-selinux
+zypper --non-interactive install patterns-microos-cockpit cockpit-selinux setroubleshoot-server
 systemctl enable cockpit.socket
 
 # Monitoring - node_exporter

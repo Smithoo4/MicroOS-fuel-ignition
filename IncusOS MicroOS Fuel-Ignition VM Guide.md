@@ -11,10 +11,9 @@ This guide walks through creating a virtual machine on an IncusOS server, bootin
 - [4. Create the VM](#4-create-the-vm)
 - [5. Verify the VM Configuration](#5-verify-the-vm-configuration)
 - [6. Start the VM and Connect with VGA](#6-start-the-vm-and-connect-with-vga)
-- [7. Detach the Installer ISO and Reboot](#7-detach-the-installer-iso-and-reboot)
-- [8. Detach the Ignition ISO](#8-detach-the-ignition-iso)
-- [9. Find the VM's Address](#9-find-the-vms-address)
-- [10. Delete the VM](#10-delete-the-vm)
+- [7. Detach Both ISOs and Reboot](#7-detach-both-isos-and-reboot)
+- [8. Find the VM's Address](#8-find-the-vms-address)
+- [9. Delete the VM](#9-delete-the-vm)
 - [Troubleshooting](#troubleshooting)
 
 ## Assumptions
@@ -43,7 +42,7 @@ INSTALLER_SRC="$HOME/Downloads/openSUSE-MicroOS.x86_64-ContainerHost-SelfInstall
 IGNITION_SRC="$HOME/Downloads/ignition.iso"
 
 INSTALLER_VOL="microos-selfinstall"   # Volume names used on the server
-IGNITION_VOL="microos-ignition"
+IGNITION_VOL="ignition.iso"
 ```
 
 If you open a new terminal later, paste this block again.
@@ -93,34 +92,29 @@ Confirm both volumes exist with `CONTENT-TYPE` set to `iso`:
 incus storage volume list "${REMOTE}:${POOL}" type=custom
 ```
 
-Uploaded ISOs are stored on the server and can be reused for any number of VMs. If you regenerate `ignition.iso` later, delete the old volume first (see [step 10](#10-delete-the-vm)) and import the new file under the same name.
+Uploaded ISOs are stored on the server and can be reused for any number of VMs. If you regenerate `ignition.iso` later, delete the old volume first (see [step 9](#9-delete-the-vm)) and import the new file under the same name.
 
 ## 4. Create the VM
 
 This builds the VM without any profiles, so every setting is explicit.
 
-### 4a. Create the Empty VM
+### 4a. Create the Empty VM and Root Disk
 
 ```bash
 incus init "${REMOTE}:${VM}" --empty --vm --no-profiles \
+  -s "${POOL}" \
+  -d root,size="${DISK}" \
   -c limits.cpu="${CPUS}" \
   -c limits.memory="${MEMORY}" \
   -c security.secureboot=false
 ```
 
 - `--empty` creates a VM with no image. It boots from the ISO we attach.
-- `--no-profiles` skips the `default` profile, so the VM has no disk or NIC until we add them.
+- `--no-profiles` skips the `default` profile, so the VM has no NIC until we add one.
+- `-s` creates the `root` disk in the chosen pool, and `-d root,size=...` sets its size. The root disk must be defined here: without it, `incus init` fails with `No root device could be found`. The Self-Install ISO writes MicroOS to this disk.
 - `security.secureboot=false` disables Secure Boot, which is the configuration this guide was tested with.
 
-### 4b. Add the Root Disk
-
-```bash
-incus config device add "${REMOTE}:${VM}" root disk pool="${POOL}" path=/ size="${DISK}"
-```
-
-The Self-Install ISO writes MicroOS to this disk.
-
-### 4c. Add the Network Interface
+### 4b. Add the Network Interface
 
 Choose **one** option.
 
@@ -135,7 +129,7 @@ incus config device add "${REMOTE}:${VM}" eth0 nic nictype=bridged parent="${PAR
 Use this when you want a fixed MAC, for example to create a DHCP reservation on your router before the first boot.
 
 ```bash
-MAC="10:66:6a:00:00:01"   # Replace with your own value
+MAC="02:00:00:00:00:01"   # Replace with your own value
 
 incus config device add "${REMOTE}:${VM}" eth0 nic nictype=bridged parent="${PARENT}" name=eth0 hwaddr="${MAC}"
 ```
@@ -143,10 +137,10 @@ incus config device add "${REMOTE}:${VM}" eth0 nic nictype=bridged parent="${PAR
 MAC address rules:
 
 - Six pairs of hex digits separated by colons.
-- The second hex digit of the first pair must be `2`, `6`, `A` or `E` (a locally administered, unicast address). Incus generates addresses in the `10:66:6a` range, which meets this rule.
+- The second hex digit of the first pair must be `2`, `6`, `A` or `E` (a locally administered, unicast address). Addresses that Incus generates itself use its registered `10:66:6a` prefix, so do not copy that prefix for your own values.
 - The address must be unique on your network.
 
-### 4d. Attach the ISOs
+### 4c. Attach the ISOs
 
 The installer ISO gets `boot.priority=10` so the VM boots from it first. The ignition ISO is a plain second disk. Ignition finds it by its `ignition` volume label, which is set when the ISO is built.
 
@@ -190,32 +184,32 @@ incus restart "${REMOTE}:${VM}" --force
 incus console "${REMOTE}:${VM}" --type=vga
 ```
 
-Complete the installation in the console. The installer is not covered here. When it finishes, the VM may reboot or power off by itself.
+Complete the installation in the console. The installer is not covered here. When it finishes, the VM may boot straight into the installed system, reboot, or power off by itself.
 
-## 7. Detach the Installer ISO and Reboot
+**The first boot of the installed system can start right away.** Keep both ISOs attached and do not stop the VM until that system shows its login prompt.
 
-Once the installation has finished, stop the VM and remove the installer ISO so it cannot be booted again:
+## 7. Detach Both ISOs and Reboot
+
+Ignition and Combustion run on the first boot of the installed system and read their configuration from the `ignition` ISO. Interrupting that boot can leave the system unconfigured, and it does not run them again.
+
+Before going further, get to the login prompt of the installed system:
+
+- If the VM powered off, run `incus start "${REMOTE}:${VM}"` and reconnect with `incus console "${REMOTE}:${VM}" --type=vga`.
+- If the installer menu appears again, **do not** select the installation entry. Let it time out so that the VM boots from the disk.
+
+Once the login prompt has appeared and the configuration has been applied, shut the VM down, remove both ISOs, start it and reconnect:
 
 ```bash
-incus stop "${REMOTE}:${VM}" --force
+incus stop "${REMOTE}:${VM}"
 incus config device remove "${REMOTE}:${VM}" install
+incus config device remove "${REMOTE}:${VM}" ignition
 incus start "${REMOTE}:${VM}"
 incus console "${REMOTE}:${VM}" --type=vga
 ```
 
-**Keep the `ignition` device attached for this boot.** Ignition and Combustion run on the first boot of the installed system and read their configuration from that ISO. Wait for the first boot to finish and for the login prompt to appear before continuing.
+`incus stop` asks the guest to shut down cleanly. If the VM does not stop after a few minutes, press **Ctrl+C** and run `incus stop "${REMOTE}:${VM}" --force`, which cuts the power.
 
-## 8. Detach the Ignition ISO
-
-Once the first boot has completed and the configuration has been applied, remove the ignition ISO and reboot:
-
-```bash
-incus stop "${REMOTE}:${VM}" --force
-incus config device remove "${REMOTE}:${VM}" ignition
-incus start "${REMOTE}:${VM}"
-```
-
-Ignition only applies its configuration on the first boot, so it is not needed again. Removing it also means the configuration, which may contain password hashes and SSH keys, is no longer attached to the VM. The volume remains on the server for reuse.
+Removing the installer ISO means it cannot be booted again. Removing the ignition ISO means the configuration, which may contain password hashes and SSH keys, is no longer attached to the VM. Both volumes remain on the server for reuse, and the ignition volume still holds those secrets. Delete it (see [step 9](#9-delete-the-vm)) if you will not reuse it.
 
 Confirm that only the root disk and network interface remain:
 
@@ -223,7 +217,7 @@ Confirm that only the root disk and network interface remain:
 incus config device list "${REMOTE}:${VM}"
 ```
 
-## 9. Find the VM's Address
+## 8. Find the VM's Address
 
 MicroOS does not run the Incus guest agent, so `incus list` does not show an IP address. Use one of these methods:
 
@@ -242,7 +236,7 @@ Then connect with SSH as the user defined in your Ignition configuration:
 ssh <user>@<vm-address>
 ```
 
-## 10. Delete the VM
+## 9. Delete the VM
 
 Stop and delete the VM in one step:
 
@@ -277,4 +271,5 @@ A volume cannot be deleted while a VM still has it attached.
 | Text console (`incus console` without `--type=vga`) goes blank | The installer does not send output to the serial port. Use `--type=vga`. |
 | VM has no LAN address | The NIC is attached to a NAT network. Check that `PARENT` is a LAN-connected bridge or interface and that `nictype=bridged` is set. |
 | Configuration was not applied on first boot | The `ignition` device was missing on the first boot, or the ISO volume label is not `ignition`. Rebuild the ISO, re-import it and reinstall. |
+| `incus init` reports `No root device could be found` | `--no-profiles` leaves the VM with no root disk. Include `-s` and `-d root,size=...` as in step 4a. |
 | `volume import` fails or is very slow | Check free space in the pool with `incus storage info "${REMOTE}:${POOL}"`. |
