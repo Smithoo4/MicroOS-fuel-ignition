@@ -39,7 +39,8 @@ systemctl enable rsyslog
 mkdir -p /etc/nftables/rules
 cat <<'EOF' > /etc/nftables/rules/main.nft
 #!/usr/sbin/nft -f
-flush ruleset
+table inet filter
+delete table inet filter
 
 table inet filter {
     chain input {
@@ -83,6 +84,18 @@ table inet filter {
 EOF
 chown root:root /etc/nftables/rules/main.nft
 chmod 600 /etc/nftables/rules/main.nft
+
+# nftables: only manage our own table instead of flushing the whole ruleset
+mkdir -p /etc/systemd/system/nftables.service.d
+cat <<'EOF' > /etc/systemd/system/nftables.service.d/no-global-flush.conf
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/nft -f /etc/nftables/rules/main.nft
+ExecReload=
+ExecReload=/usr/sbin/nft -f /etc/nftables/rules/main.nft
+ExecStop=
+ExecStop=-/usr/sbin/nft delete table inet filter
+EOF
 
 systemctl enable nftables
 
